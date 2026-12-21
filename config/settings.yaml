@@ -1,0 +1,28 @@
+# Shower Curtain Radar — 运行时参数（修改后重启应用；无任何定时任务）
+schema_version: 1
+marketplace: US
+report_tz: Asia/Shanghai
+locale: en_US
+currency: USD
+
+refresh:
+  concurrency: 1
+  board_retries: 2              # 每页最多自动重试次数（总尝试 = retries + 1）
+  product_retries: 2
+  board_min_interval_ms: 1500
+  product_min_interval_ms: 1000
+  retry_backoff_base_ms: 800
+  retry_backoff_max_ms: 5000
+  http_timeout_s: 30
+  stop_on_captcha: true
+
+weekly:
+  lookback_days: 28
+  history_min_days: 21
+  prev_week_min_days: 4
+
+retention:
+  board_raw_keep_all: true
+  product_raw_days: 14
+  keep_failed_raw: true
+  backup_keep: 7

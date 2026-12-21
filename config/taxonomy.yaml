@@ -1,0 +1,580 @@
+# Shower Curtain Radar — taxonomy v1
+#
+# 分类口径见 docs/amazon-shower-curtain-rank-monitor-architecture.md 第 7 节。
+# 本文件是规则唯一的“真源”：taxonomy.py 只负责加载、校验与匹配，不内置业务词表。
+#
+# 约定
+# - 五个维度：form / material（单选主标签，含 unknown 兜底）、style / features（多选）、
+#   size（单选，含 unknown 兜底）。
+# - patterns 是 Python 正则字符串，由引擎用 re.IGNORECASE 编译（测试也按大小写不敏感编译）。
+#   为了在 YAML 中保留反斜杠，全部使用 plain scalar（不加引号）；`'`、`"` 在 plain scalar 中合法。
+# - 单选维度：按 labels 的书写顺序取“第一个命中的标签”；unknown 必须放在最后且 patterns 为空，
+#   仅作为无命中时的兜底（evidence=None）。因此越具体、越容易被泛词吞掉的标签越靠前。
+# - 多选维度：返回所有命中的标签，按 labels 书写顺序排列；第一个命中 is_primary=True。
+#   多选维度不设 unknown，无命中返回空列表（None/空标题同样返回空列表）。
+# - 所有规则都带单词边界/限定上下文，避免 “shower” 里的 “how” 之类子串误命中；
+#   不使用 .* 或嵌套不定量词，量词均给上界，避免灾难性回溯。
+# - 版本号：taxonomy_version = version；规则改动请同步升 version。
+
+version: "1.0.0"
+
+dimensions:
+
+  # ==========================================================================
+  # form 形态（单选）
+  # 优先级（自上而下）：浴室多件套 > 浴帘+内衬套装 > 单内衬 > 单幅浴帘 > 挂钩/配件 > unknown
+  # - 仅出现 “Shower Curtain Set” 不构成 curtain_liner_set：必须有 liner / snap-in /
+  #   2-in-1 / 3-in-1 / 2 piece / curtain & liner 等“帘+衬”证据。
+  # - “4 Piece … with Non-Slip Rugs / Toilet Lid Cover / Bath Mat” 等多件套证据归 bathroom_bundle。
+  # - 配件（挂钩/环/杆/配重等）放在 single_curtain 之后，single_curtain 的负向前瞻
+  #   排除 “Shower Curtain Hooks/Weights/Rings…” 这类“浴帘+配件名词”的结构，
+  #   但 “Shower Curtain Set with 12 Shower Curtain Hooks” 仍判 single_curtain。
+  # ==========================================================================
+  - key: form
+    name: 形态
+    multi: false
+    labels:
+      - key: bathroom_bundle
+        name: 浴室多件套
+        patterns:
+          # 4 件及以上的 “N Piece / N Pcs / N-Piece / NPCS”；排除 “4 Pcs Shower Curtain Hooks” 之类配件计数。
+          # 3 件套更常见是 帘+衬+挂钩（由 curtain_liner_set 命中）；3 件带 rug/bath mat/toilet lid 的
+          # 多件套由下方专用的 rug / bath mat / toilet lid cover 规则命中，仍判 bathroom_bundle。
+          # 开头 \A 锚定的负向前瞻：如果标题在任何 “with” 之前就出现 “Shower Curtain Hooks/Rings/Weights…”（配件商品），
+          # 则这个件数不是浴室多件套的件数；而 “4 Pcs Shower Curtain Set with … 12 Shower Curtain Hooks”
+          # 这类套装里的挂钩出现在 with 之后，件数仍算多件套证据。
+          # 注意必须用 \A + (?:.|\n)*? 把守卫绑在字符串开头：re.search 会从任意位置尝试，
+          # 若用 “^” 或 “.*” 相对匹配位置，则 “12 Pcs” 处会绕过守卫。
+          - \A(?!(?:(?!\bwith\b).)*?\b(?:shower\s+)?curtain\s+(?:hooks?(?![\s\-‐‑–—]?free\b)|rings?(?![\s\-‐‑–—]?free\b)|rods?|clips?|weights?|tie[- ]?backs?|ties|holders?|hangers?|grommets?|organizers?)\b)(?:.|\n)*?\b(?:[4-9]|[1-9]\d)\s*[-]?\s*(?:pcs|pc|pieces?|piece)\b(?!\s*(?:of\s+)?(?:[a-z0-9'’&-]+\s+){0,2}?(?:hooks?(?![\s\-‐‑–—]?free\b)|rings?(?![\s\-‐‑–—]?free\b)|rods?|clips?|weights?|holders?|hangers?|organizers?)\b)
+          - \A(?!(?:(?!\bwith\b).)*?\b(?:shower\s+)?curtain\s+(?:hooks?(?![\s\-‐‑–—]?free\b)|rings?(?![\s\-‐‑–—]?free\b)|rods?|clips?|weights?|tie[- ]?backs?|ties|holders?|hangers?|grommets?|organizers?)\b)(?:.|\n)*?\bset\s+of\s+(?:[4-9]|[1-9]\d)\b
+          # 地垫/浴垫/马桶盖套：出现任一即多件套证据
+          - \b(?:non[- ]?slip\s+)?(?:bath(?:room)?\s+)?rugs?\b
+          - \bbath\s*mats?\b
+          - \bbathmats?\b
+          - \bu[- ]?shaped\s+mats?\b
+          - \bcontour\s+mats?\b
+          - \btoilet\s+lid\s+covers?\b
+      - key: curtain_liner_set
+        name: 浴帘+内衬套装
+        patterns:
+          # 2/3/4 in 1（3-in-1、3 in 1、3in1）
+          - \b[2-4]\s*[- ]?\s*in\s*[- ]?\s*1\b
+          # 2 Piece / 2 Pcs（通常为帘+衬两件）；4 Piece 已在 bundle 里先命中
+          # 排除 “2 Pcs Shower Curtain Liner” 这类“两份内衬”的标题（交给 liner_only）：
+          # 负向前瞻里一旦遇到 and/with/&/+ 就停，所以 “2 Piece Shower Curtain and Liner” 不受影响
+          - \b2\s*[- ]?\s*(?:piece|pcs?|pc)\b(?!\s*(?:of\s+)?(?:(?!and\b|with\b|&|\+)[a-z0-9'’&-]+\s+){0,3}?liners?\b)
+          # curtain & liner / curtain and liner / curtain + liner / curtain & PEVA Liner
+          - \b(?:shower\s+)?curtains?\s*(?:&|and|\+|plus|/)\s*(?:a\s+)?(?:[a-z0-9'’&-]+\s+){0,2}?liners?\b
+          # liner & curtain / shower liner and curtain set（内衬在前）
+          - \b(?:shower\s+)?liners?\s*(?:&|and|\+|plus|/)\s*(?:a\s+)?(?:[a-z0-9'’&-]+\s+){0,2}?curtains?\b
+          # with [a] [up to 4 words] liner：with Liner / with Snap in Liner / with Snap-in Fabric Liner /
+          # with Snap on Waterproof PEVA Liner；显式排除 “with no liner”
+          - \bwith\s+(?!no\b|not\b)(?:[a-z0-9'’&-]+\s+){0,4}?liners?\b
+          # set & PEVA Liner / set with liner / set and liner
+          - \b(?:curtain\s+)?sets?\s*(?:&|and|\+|plus|with\s+(?!no\b|not\b))\s*(?:a\s+)?(?:[a-z0-9'’&-]+\s+){0,3}?liners?\b
+          # snap in liner / snap-on liner / snap on/off fabric liner / snap in fabric liner
+          - \bsnap[\s\-‐‑–—]*(?:in|on)(?:[\s/]*(?:off|out))?\s+(?:[a-z0-9'’&-]+\s+){0,3}?liners?\b
+          # removable / detachable / replaceable liner
+          - \b(?:removable|detachable|replaceable)\s+(?:[a-z0-9'’&-]+\s+){0,2}?liners?\b
+          # includes / including / comes with ... liner
+          - \b(?:includes?|including|comes?\s+with)\s+(?:a\s+)?(?:[a-z0-9'’&-]+\s+){0,3}?liners?\b
+      - key: liner_only
+        name: 单内衬/浴帘内衬
+        patterns:
+          # 仅当没有命中上面的帘+衬套装证据时，才把 “Shower Curtain Liner” 视为单内衬
+          - \b(?:shower\s+curtain|curtain)\s+liners?\b
+          - \bshower\s+liners?\b
+          - \b(?:peva|eva|fabric|cloth|vinyl|plastic|disposable)\s+(?:shower\s+curtain\s+)?liners?\b
+          - \bliners?\s+for\s+(?:a\s+)?(?:shower\s+)?curtains?\b
+          - \bliners?\s+(?:only|replacement)\b
+          - \b(?:replacement|extra|spare)\s+(?:[a-z0-9'’&-]+\s+){0,2}?liners?\b
+      - key: single_curtain
+        name: 单幅浴帘
+        patterns:
+          # 负向前瞻：当 “Shower Curtain” 直接修饰配件名词（Hooks/Rings/Rod/Weights…）时，
+          # 不把它当单幅浴帘，交给后面的 curtain_hooks_accessories。Hook-Free 不算配件。
+          - \b(?:shower|bath)\s+curtains?\b(?!\s+(?:hooks?(?![\s\-‐‑–—]?free\b)|rings?(?![\s\-‐‑–—]?free\b)|rods?|clips?|weights?|tie[- ]?backs?|ties|holders?|hangers?|grommets?|organizers?)\b)
+          - \bcurtains?\b(?!\s+(?:hooks?(?![\s\-‐‑–—]?free\b)|rings?(?![\s\-‐‑–—]?free\b)|rods?|clips?|weights?|tie[- ]?backs?|ties|holders?|hangers?|grommets?|organizers?)\b)
+      - key: curtain_hooks_accessories
+        name: 挂钩/配件
+        patterns:
+          - \b(?:shower\s+)?curtain\s+(?:hooks?|rings?|rods?|clips?|weights?|tie[- ]?backs?|ties|holders?|hangers?|grommets?|organizers?)\b
+          - \b(?:hooks?|rings?|rods?|clips?|weights?)\s+for\s+(?:a\s+)?(?:shower\s+)?curtains?\b
+      - key: unknown
+        name: 未知形态
+        patterns: []
+
+  # ==========================================================================
+  # material 材质/工艺（单选主标签）
+  # 冲突时更具体的工艺/纤维优先：waffle > tufted_textured > chenille > bamboo >
+  # satin_silk > linen_flax > sheer > mesh > vinyl_peva > cotton >
+  # polyester_microfiber > waterproof_plastic > other > unknown
+  # - “Waffle … Cotton / Polyester / Microfiber” 一律记 waffle（最高优先级）。
+  # - “Linen Textured / Linen Blend / Poly-linen / Faux Linen” 记 linen_flax；
+  #   “Linen and Cotton” 也记 linen_flax（更具体）。
+  # - 只提 “Waterproof” 不记防水塑料：waterproof 是 feature；material 必须出现
+  #   plastic / PVC / TPU 等材质词。“waterproof plastic” → waterproof_plastic。
+  # - “Mesh Top Window” 是 features.mesh_top_window，不是 material.mesh；
+  #   material.mesh 只匹配 “Mesh Fabric/Curtain/Liner” 等真正的网纱材质。
+  # - other = 提到了材质/织法但不在上述细分类（泛称 fabric/cloth、velvet/flannel 等）；
+  #   unknown = 标题里没有任何材质线索。
+  # - cotton 用负向前瞻排除 “cotton candy”。
+  # ==========================================================================
+  - key: material
+    name: 材质/工艺
+    multi: false
+    labels:
+      - key: waffle
+        name: 华夫格
+        patterns:
+          - \bwaffle\b
+      - key: tufted_textured
+        name: 簇绒/压花/提花
+        patterns:
+          - \btufted\b
+          - \btufting\b
+          - \bembossed\b
+          - \bembossing\b
+          - \bjacquard\b
+          - \bquilted\b
+          - \bslub\b
+          - \bclipped\s+grid\b
+      - key: chenille
+        name: 雪尼尔
+        patterns:
+          - \bchenille\b
+      - key: bamboo
+        name: 竹纤维
+        patterns:
+          - \bbamboo\b
+      - key: satin_silk
+        name: 缎面/真丝
+        patterns:
+          - \bsatin\b
+          - \bsateen\b
+          - \bsilk(?:y)?\b
+      - key: linen_flax
+        name: 亚麻/棉麻
+        patterns:
+          - \blinen\b
+          - \bflax\b
+      - key: sheer
+        name: 薄纱/蕾丝
+        patterns:
+          - \bsheer\b
+          - \blace\b
+          - \blacy\b
+          - \bvoile\b
+          - \bchiffon\b
+          - \borgandy\b
+          - \btulle\b
+      - key: mesh
+        name: 网纱
+        patterns:
+          - \bmesh\s+(?:fabric|cloth|curtains?|shower\s+curtains?|material|polyester|net|liners?)\b
+          - \b(?:shower\s+)?curtains?\s+(?:is\s+|are\s+)?mesh\b
+          - \bmesh\s+liners?\b
+      - key: vinyl_peva
+        name: PEVA/乙烯基
+        patterns:
+          - \bpeva\b
+          - \beva\b
+          - \bvinyl\b
+      - key: cotton
+        name: 棉
+        patterns:
+          - \bcotton\b(?![\s\-‐‑–—]*candy\b)
+      - key: polyester_microfiber
+        name: 涤纶/超细纤维
+        patterns:
+          - \bpolyester\b
+          - \bmicrofib(?:er|re)s?\b
+      - key: waterproof_plastic
+        name: 防水塑料/PVC/TPU
+        patterns:
+          - \bplastic\b(?![\s\-‐‑–—]*free\b)
+          - \bpvc\b(?![\s\-‐‑–—]*free\b)
+          - \btpu\b
+          - \bpolyethylene\b
+      - key: other
+        name: 其他材质
+        patterns:
+          - \b(?:fabric|cloth|textile|woven)\b
+          - \bvelvet\b
+          - \bvelour\b
+          - \bcorduroy\b
+          - \bflannel\b
+          - \bseersucker\b
+          - \bcanvas\b
+          - \bwool\b
+          - \bacrylic\b
+          - \bleather\b
+          - \bnon[- ]?woven\b
+          - \bplush\b
+          - \bfleece\b
+          - \bsuede\b
+          - \bterry\b
+      - key: unknown
+        name: 未知材质
+        patterns: []
+
+  # ==========================================================================
+  # style 风格/主题（多标签，无 unknown；全部命中按下列顺序返回）
+  # - personalized_custom 放在最前：定制/照片类标题必然命中它，并作为多标签里的第一个
+  #   （is_primary=True），体现“定制优先于其他风格”；同时允许 holiday 等标签并存。
+  # - solid_neutral：中性色（white/black/grey/beige/cream/ivory/taupe/tan/brown…）或
+  #   显式 solid/plain/minimalist。与图案标签可并存（如 White + Chevron + Boho）。
+  # - 每个标签的命中去重后取该标签第一条命中的正则为 evidence。
+  # ==========================================================================
+  - key: style
+    name: 风格/主题
+    multi: true
+    labels:
+      - key: personalized_custom
+        name: 个性化/定制
+        patterns:
+          - \bcustom(?:ized?|iz(?:ed|able|ing)|is(?:ed|able|ing))?\b
+          - \bpersonaliz(?:ed|able|ing)?\b
+          - \bpersonalised\b
+          - \bphotos?\b
+          - \bpictures?\b
+          - \bwith\s+your\s+(?:own\s+)?(?:text|logo|image|design|name|photo|picture)\b
+          - \bmonogram(?:med)?\b
+          - \bdiy\b
+      - key: solid_neutral
+        name: 纯色/中性极简
+        patterns:
+          - \b(?:white|black|gr[ae]y|beige|cream|ivory|taupe|tan|brown|khaki|charcoal|neutral|off[- ]?white)\b
+          - \b(?:solid|plain|minimalis(?:t|tic)|minimal|monochrom(?:e|atic))\b
+      - key: stripe_plaid_geo
+        name: 条纹/格纹/几何
+        patterns:
+          - \bstrip(?:e|es|ed|ing)\b
+          - \bplaid\b
+          - \bcheck(?:s|ed|ered|erboard|board)?\b
+          - \bgingham\b
+          - \btartan\b
+          - \bargyle\b
+          - \bhoundstooth\b
+          - \bherringbone\b
+          - \bchevron\b
+          - \bgeometric\b
+          - \bgeometry\b
+          - \babstract\b
+          - \baztec\b
+          - \btribal\b
+          - \bpolka\s*dots?\b
+          - \bdots?\b
+          - \bdotted\b
+          - \bwave\s+lines?\b
+          - \bpatchwork\b
+      - key: floral_botanical
+        name: 花卉/植物
+        patterns:
+          - \bflorals?\b
+          - \bflower(?:s|ing|ed)?\b
+          - \bblossoms?\b
+          - \bblooms?\b
+          - \bbotanical\b
+          - \bbotany\b
+          - \bplants?\b
+          - \bleaves?\b
+          - \bleaf\b
+          - \bfoliage\b
+          - \beucalyptus\b
+          - \bhydrangeas?\b
+          - \bpoinsettias?\b
+          - \broses?\b
+          - \bwildflowers?\b
+          - \bcherries\b
+          - \blemons?\b
+          - \btrees?\b
+          - \bforests?\b
+          - \bwoodland\b
+          - \bpines?\b
+          - \bferns?\b
+          - \bgarden\b
+          - \bmeadow\b
+          - \bvines?\b
+          - \bivy\b
+          - \bwillow\b
+      - key: coastal_tropical
+        name: 海岸/热带
+        patterns:
+          - \bcoastal\b
+          - \bnautical\b
+          - \bbeach(?:es)?\b
+          - \bocean(?:s)?\b
+          - \bseashells?\b
+          - \bsea\s+turtles?\b
+          - \btropical\b
+          - \bpalm\s+(?:leaves|trees?|fronds?)\b
+          - \bmarine\b
+          - \bsurf(?:ing)?\b
+          - \blighthouse\b
+          - \bisland\b
+          - \bhawaiian\b
+          - \bseashore\b
+          - \bshells?\b
+      - key: cartoon_kids
+        name: 卡通/儿童
+        patterns:
+          - \bcartoons?\b
+          - \bkids?\b
+          - \bchildren\b
+          - \bboys?\b
+          - \bgirls?\b
+          - \btoddlers?\b
+          - \bbaby\b(?!\s*show)
+          - \bnursery\b
+          - \bpupp(?:y|ies)\b
+          - \bdogs?\b
+          - \bcats?\b
+          - \bkittens?\b
+          - \bdinosaurs?\b
+          - \bmonster\s+trucks?\b
+          - \bunicorns?\b
+          - \bmermaids?\b
+          - \bdisney\b
+          - \bstitch\b
+          - \bprincess(?:es)?\b
+          - \bsuper\s*hero(?:es)?\b
+          - \bfair(?:y|ies)\b
+          - \brobots?\b
+          - \bteddy\s+bears?\b
+          - \bbunn(?:y|ies)\b
+          - \brabbits?\b
+          - \bowls?\b
+      - key: boho_farmhouse
+        name: 波西米亚/农场
+        patterns:
+          - \bboho\b
+          - \bbohemian\b
+          - \bfarmhouse\b
+          - \brustic\b
+          - \bcountry(?:side)?\b
+          - \bcottages?\b
+          - \bcottagecore\b
+          - \bwestern\b
+          - \bcowboy\b
+          - \btassels?\b
+          - \bjute\b
+          - \bcabin\b
+          - \blodge\b
+          - \bbarn(?:\s+door)?\b
+      - key: vintage_retro
+        name: 复古/怀旧
+        patterns:
+          - \bvintage\b
+          - \bretro\b
+          - \bantique\b
+          - \bclassic\b
+          - \bcoquette\b
+          - \bgothic\b
+          - \bgoth\b
+          - \bwitch(?:y|es)?\b
+          - \bromantic\b
+          - \blace\b
+          - \blaces\b
+          - \blacy\b
+          - \bruffl(?:e|es|ed|ing)\b
+          - \bbows?\b
+          - \bscalloped\b
+          - \by2k\b
+          - \bhippie\b
+          - \b(?:70s|80s|90s)\b
+          - \bshabby\s+chic\b
+          - \btoile\b
+          - \bvictorian\b
+          - \bchinoiserie\b
+      - key: luxury_modern
+        name: 奢华/现代
+        patterns:
+          - \bluxur(?:y|ious|iously)\b
+          - \bhotel\b
+          - \bspa\b
+          - \bmodern\b
+          - \bcontemporary\b
+          - \belegant\b
+          - \bpremium\b
+          - \bhigh[- ]end\b
+          - \bdesigner\b
+          - \bupscale\b
+          - \bsleek\b
+      - key: holiday_seasonal
+        name: 节日/季节
+        patterns:
+          - \bchristmas\b
+          - \bxmas\b
+          - \bholiday(?:s)?\b
+          - \bseasonal\b
+          - \bsnowmen?\b
+          - \bsnowflakes?\b
+          - \bsnowy\b
+          - \bsnow\b
+          - \bwinter\b
+          - \bnew\s+year(?:'s)?\b
+          - \bsanta(?:\s+claus)?\b
+          - \breindeer\b
+          - \bgingerbread\b
+          - \bhalloween\b
+          - \bthanksgiving\b
+          - \bvalentine(?:'s)?(?:\s+day)?\b
+          - \beaster\b
+          - \b4th\s+of\s+july\b
+          - \bfall\b
+          - \bautumn\b
+          - \bspring\b
+          - \bsummer\b
+          - \bfestive\b
+          - \bmerry\b
+          - \byule\b
+          - \bsolstice\b
+          - \bholly\b
+          - \bmistletoe\b
+
+  # ==========================================================================
+  # features 功能特性（多标签，无 unknown；全部命中按下列顺序返回）
+  # - with_hooks 只认明确“带挂钩”的证据：Hooks Included / with [12 Metal] Hooks /
+  #   12 Hooks / Includes Hooks。绝不由 “No Hook / No Hooks / Hook-Free / Ringless” 触发。
+  # - weighted_hem_magnets 不含裸 magnetic（避免 “Magnetic Folding” 之类），
+  #   需 Weighted / Magnetic Hem / Bottom Magnets / with Magnets / Magnetic … Weights。
+  # - pocket_organizer 不匹配印花 “Cats in Pockets”（需 organizer / with Pockets / storage pockets 等）。
+  # ==========================================================================
+  - key: features
+    name: 功能特性
+    multi: true
+    labels:
+      - key: no_hook_ringless
+        name: 免挂钩/无环
+        patterns:
+          - \bno[\s\-‐‑–—]?hooks?\b
+          - \bwithout\s+hooks?\b
+          - \b(?:hook|ring)[\s\-‐‑–—]?free\b
+          - \bhookless\b
+          - \bringless\b
+      - key: snap_in_liner
+        name: 可拆内衬
+        patterns:
+          - \bsnap[\s\-‐‑–—]*(?:in|on)(?:[\s/]*(?:off|out))?\b
+          - \b(?:removable|detachable|replaceable|swap[- ]?out)\s+(?:[a-z0-9'’&-]+\s+){0,2}?liners?\b
+          - \bdrop[- ]?in\s+liners?\b
+          # 3 in 1 / 2 in 1 的帘+衬套装默认带可拆内衬（即使标题没写 snap/removable）
+          - \b[2-4]\s*[- ]?\s*in\s*[- ]?\s*1\b
+      - key: mesh_top_window
+        name: 网顶窗
+        patterns:
+          - \bmesh[\s\-‐‑–—]+(?:top|window|upper|panel)\b
+          - \bmesh\s+(?:top|window|upper|panel)\b
+          - \b(?:top|window|upper)\s+mesh\b
+      - key: weighted_hem_magnets
+        name: 加重下摆/磁铁
+        patterns:
+          - \bweighted\b
+          - \bmagnetic\s+(?:hem|bottom|weights?|shower\s+curtain\s+weights?)\b
+          - \b(?:bottom|lower|hem|corner)\s+magnets?\b
+          - \bwith\s+(?:\d+\s+)?magnets?\b
+          - \bhem\s+weights?\b
+          - \bweighted\s+(?:hem|bottom|fabric)\b
+      - key: water_repellent
+        name: 防水防泼
+        patterns:
+          - \bwater[\s\-‐‑–—]?repell(?:ent|ant|ing|ency|ence)\b
+          - \bwater[\s\-‐‑–—]?resist(?:ant|ance|ing)\b
+          - \bwater[\s\-‐‑–—]?proof(?:ed|ing)?\b
+      - key: quick_dry
+        name: 速干
+        patterns:
+          - \bquick[\s\-‐‑–—]?dry(?:ing)?\b
+          - \bfast[\s\-‐‑–—]?dry(?:ing)?\b
+          - \bdries?\s+(?:quickly|fast)\b
+      - key: washable
+        name: 可机洗
+        patterns:
+          - \bwashable\b
+          - \bmachine[\s\-‐‑–—]?wash(?:able)?\b
+          - \bhand[\s\-‐‑–—]?wash(?:able)?\b
+      - key: with_hooks
+        name: 含挂钩
+        patterns:
+          - \bhooks?\s+(?:are\s+)?included\b
+          - \b(?:includes?|including)\s+(?:\d+\s+)?(?:[a-z0-9'’&-]+\s+){0,3}?hooks?\b(?!\s+(?:are\s+|is\s+)?not\s+included\b)
+          - \bwith\s+(?!no\b|not\b|zero\b)(?:\d+\s+)?(?:[a-z0-9'’&-]+\s+){0,8}?hooks?\b(?!\s+(?:are\s+|is\s+)?not\s+included\b)
+          - \b\d+\s*(?:pcs?|pack|pieces?)?\s*(?:(?!curtain\b)[a-z0-9'’&-]+\s+){0,4}?hooks?\b(?!\s+(?:are\s+|is\s+)?not\s+included\b)
+      - key: clear_window_see_through
+        name: 透明视窗/透视
+        patterns:
+          - \bsee[\s\-‐‑–—]?through\b
+          - \bclear\s+(?:window|top|panel|view|pane)\b
+          - \btransparent\b
+          - \b(?:sheer|clear|transparent)\s+(?:window|panel|top)\b
+      - key: pocket_organizer
+        name: 口袋收纳
+        patterns:
+          - \bpocket\s+organi[sz]er\b
+          - \borgani[sz]er\s+pockets?\b
+          - \b(?:with|has|having|built[\s-]?in|including|includes?|integrated|mesh|storage)\s+(?:\d+\s+)?(?:[a-z0-9'’&-]+\s+){0,3}?pockets?\b
+          - \b(?:storage|toiletry|toiletries|shampoo|soap|bath)\s+pockets?\b
+          - \b(?:shampoo|soap|razor)\s+holders?\b
+      - key: anti_mold
+        name: 防霉抗菌
+        patterns:
+          - \banti[\s\-‐‑–—]?(?:mold|mildew|microbial|bacterial|fungal)\b
+          - \bmold\s*(?:&|and|/)\s*mildew\s*(?:resistant|proof)\b
+          - \b(?:mold|mildew)[\s\-‐‑–—]?(?:resistant|proof)\b
+          - \b(?:mold|mildew)[\s\-‐‑–—]?free\b
+
+  # ==========================================================================
+  # size 尺寸（单选，单位英寸；W x L，也接受 72"W x 75"L / 72Wx75L / 72 x 75 Inch 等写法）
+  # 按实测尺寸分桶（允许商家标称的 ± 容差），桶之间互斥，自上而下匹配：
+  #   extra_wide_108x72 : 宽 90–129 × 长 64–76   （108x72 超宽）
+  #   stall_48x72       : 宽 32–54 × 长 60–76   （36x72、47x72、48x72 等窄幅）
+  #                        或 宽 64–78 × 长 40–67（72x48、72x65 等短帘）
+  #   extra_long_72x84  : 宽 68–74 × 长 80–90   （72x84、70x84、72x85）
+  #   long_72x78        : 宽 68–74 × 长 77–79   （72x78）
+  #   wide_72x75        : 宽 68–74 × 长 75–76   （72x75）
+  #   standard_72x72    : 宽 68–74 × 长 68–74   （72x72、71x72、70x72、71x74 等）
+  #   other             : 能解析出“数字x数字”但不落入上面任何桶（如 60x72、84x72、180x200）
+  #   unknown           : 没有任何尺寸表达（或空标题）
+  # 注意 “Extra Long / Standard Size” 等营销词不主导分桶：有数字尺寸时以数字为准
+  # （如 “71" x 74" Extra Long” 记 standard_72x72）；仅 “Standard Size” 无数字时记 standard。
+  # ==========================================================================
+  - key: size
+    name: 尺寸
+    multi: false
+    labels:
+      - key: extra_wide_108x72
+        name: 超宽 108×72
+        patterns:
+          - \b(?:9[0-9]|1[0-2]\d)\s*(?:["″”'’]{1,2})?\s*(?:w(?:ide|idth)?)?\s*[x×*]\s*(?:["″”'’]{1,2})?\s*(?:6[4-9]|7[0-6])(?!\d)(?:\s*["″”'’]{1,2})?(?:\s*(?:in(?:ch(?:es)?)?|l|length|h|height)\b)?
+      - key: stall_48x72
+        name: 窄幅/短帘 48×72
+        patterns:
+          # 窄幅：宽 32–54 × 长 60–76（36x72、47x72、48x72、44x63）
+          - \b(?:3[2-9]|4[0-9]|5[0-4])\s*(?:["″”'’]{1,2})?\s*(?:w(?:ide|idth)?)?\s*[x×*]\s*(?:["″”'’]{1,2})?\s*(?:6[0-9]|7[0-6])(?!\d)(?:\s*["″”'’]{1,2})?(?:\s*(?:in(?:ch(?:es)?)?|l|length|h|height)\b)?
+          # 短帘：宽 64–78 × 长 40–67（72x48、72x65）
+          - \b(?:6[4-9]|7[0-8])\s*(?:["″”'’]{1,2})?\s*(?:w(?:ide|idth)?)?\s*[x×*]\s*(?:["″”'’]{1,2})?\s*(?:4[0-9]|5[0-9]|6[0-7])(?!\d)(?:\s*["″”'’]{1,2})?(?:\s*(?:in(?:ch(?:es)?)?|l|length|h|height)\b)?
+      - key: extra_long_72x84
+        name: 超长 72×84
+        patterns:
+          - \b(?:6[8-9]|7[0-4])\s*(?:["″”'’]{1,2})?\s*(?:w(?:ide|idth)?)?\s*[x×*]\s*(?:["″”'’]{1,2})?\s*(?:8[0-9]|90)(?!\d)(?:\s*["″”'’]{1,2})?(?:\s*(?:in(?:ch(?:es)?)?|l|length|h|height)\b)?
+      - key: long_72x78
+        name: 加长 72×78
+        patterns:
+          - \b(?:6[8-9]|7[0-4])\s*(?:["″”'’]{1,2})?\s*(?:w(?:ide|idth)?)?\s*[x×*]\s*(?:["″”'’]{1,2})?\s*7[7-9](?!\d)(?:\s*["″”'’]{1,2})?(?:\s*(?:in(?:ch(?:es)?)?|l|length|h|height)\b)?
+      - key: wide_72x75
+        name: 加宽 72×75
+        patterns:
+          - \b(?:6[8-9]|7[0-4])\s*(?:["″”'’]{1,2})?\s*(?:w(?:ide|idth)?)?\s*[x×*]\s*(?:["″”'’]{1,2})?\s*7[56](?!\d)(?:\s*["″”'’]{1,2})?(?:\s*(?:in(?:ch(?:es)?)?|l|length|h|height)\b)?
+      - key: standard_72x72
+        name: 标准 72×72
+        patterns:
+          - \b(?:6[8-9]|7[0-4])\s*(?:["″”'’]{1,2})?\s*(?:w(?:ide|idth)?)?\s*[x×*]\s*(?:["″”'’]{1,2})?\s*(?:6[8-9]|7[0-4])(?!\d)(?:\s*["″”'’]{1,2})?(?:\s*(?:in(?:ch(?:es)?)?|l|length|h|height)\b)?
+          - \bstandard\s+size\b
+      - key: other
+        name: 其他尺寸
+        patterns:
+          - \b\d{2,3}\s*(?:["″”'’]{1,2})?\s*(?:w(?:ide|idth)?)?\s*[x×*]\s*(?:["″”'’]{1,2})?\s*\d{2,3}(?!\d)(?:\s*["″”'’]{1,2})?(?:\s*(?:in(?:ch(?:es)?)?|l|length|h|height)\b)?
+      - key: unknown
+        name: 未知尺寸
+        patterns: []

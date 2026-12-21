@@ -1,0 +1,47 @@
+version: 1
+default_board: us.13749881.bestsellers
+
+boards:
+  - id: us.13749881.bestsellers
+    category_node: "13749881"
+    category_key: curtains
+    category_name: 浴帘
+    board_type: bestsellers
+    board_label: 热销榜
+    display_name: 浴帘 · 热销榜
+    page_url: "https://www.amazon.com/gp/bestsellers/home-garden/13749881/"
+    expected_pages: 2
+    expected_items: 100
+
+  - id: us.13749881.new_releases
+    category_node: "13749881"
+    category_key: curtains
+    category_name: 浴帘
+    board_type: new_releases
+    board_label: 新品榜
+    display_name: 浴帘 · 新品榜
+    page_url: "https://www.amazon.com/gp/new-releases/home-garden/13749881/"
+    expected_pages: 2
+    expected_items: 100
+
+  - id: us.13159327011.bestsellers
+    category_node: "13159327011"
+    category_key: sets
+    category_name: 浴帘套装
+    board_type: bestsellers
+    board_label: 热销榜
+    display_name: 浴帘套装 · 热销榜
+    page_url: "https://www.amazon.com/gp/bestsellers/home-garden/13159327011/"
+    expected_pages: 2
+    expected_items: 100
+
+  - id: us.13159327011.new_releases
+    category_node: "13159327011"
+    category_key: sets
+    category_name: 浴帘套装
+    board_type: new_releases
+    board_label: 新品榜
+    display_name: 浴帘套装 · 新品榜
+    page_url: "https://www.amazon.com/gp/new-releases/home-garden/13159327011/"
+    expected_pages: 2
+    expected_items: 100
