@@ -95,7 +95,11 @@ def test_launcher_pid_from_env(monkeypatch):
 
 
 def test_real_subprocess_claim_and_release_with_launcher(tmp_path):
-    """真实子进程（经 sys.executable 启动器）claim 时写入自己的真实 PID，退出即清理。"""
+    """真实子进程 claim 时写入自己的真实 PID，退出即清理。
+
+    兼容两种 Python：venv 启动器（Popen.pid 是启动器、实际子进程 PID 不同）
+    与直接解释器（Popen.pid 就是子进程 PID，例如便携版运行时）。
+    """
     db_path = tmp_path / "worker-test.db"
     init_db(db_path)
     conn = connect(db_path)
@@ -139,16 +143,18 @@ def test_real_subprocess_claim_and_release_with_launcher(tmp_path):
         assert ready[0] == "READY", (ready, proc.stderr.read())
         actual_pid, launcher_pid = int(ready[1]), int(ready[2])
         if os.name == "nt":
-            assert launcher_pid == proc.pid  # 子进程父进程 = Popen 的启动器 PID
-        # 模拟 UI 在 Popen 后把启动器 PID 临时登记到数据库
-        repo.set_state(worker.WORKER_PID_KEY, str(launcher_pid))
+            # venv 启动器：Popen.pid = 启动器 = 子进程的父进程；
+            # 直接解释器：Popen.pid = 子进程 PID，launcher_pid 是调用方（pytest）PID。
+            assert proc.pid in (actual_pid, launcher_pid)
+        # 模拟 UI 在 Popen 后把 Popen.pid 临时登记到数据库
+        repo.set_state(worker.WORKER_PID_KEY, str(proc.pid))
         proc.stdin.write("claim\n")
         proc.stdin.flush()
         claimed = proc.stdout.readline().strip()
         assert claimed == "CLAIMED", (claimed, proc.stderr.read())
         assert worker.get_worker_pid(repo) == actual_pid
-        if os.name == "nt" and actual_pid != launcher_pid:
-            assert worker.get_worker_pid(repo) != launcher_pid
+        if actual_pid != proc.pid:
+            assert worker.get_worker_pid(repo) != proc.pid
         proc.stdin.write("release\n")
         proc.stdin.flush()
         released = proc.stdout.readline().strip()

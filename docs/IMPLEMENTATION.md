@@ -154,3 +154,39 @@ shower-rank/
 - 2026-12-21 22:51（Asia/Shanghai）修复后，用户在页面点击「继续本轮」：日志显示 `start worker for run 2` → 4 个榜单全部 `ok`（`snapshots=4`）→ 进入候选商品页逐一补画像，已连续成功（首次查询 16/404，worker 真实 PID 34256、`app_state.worker_pid` 一致），不再出现“已有刷新进程在运行”。
 - 注意：首次刷新时竞品池为空、4 榜共约 400 个候选 ASIN，需要逐个抓取商品页，因此候选阶段耗时较长（按约 3 秒/个估计 15–25 分钟）；页面会显示进度，属预期行为，不是卡死。后续轮次只补新增候选。
 - **最终结果**：轮次 #2 于 23:12:49 发布成功，最终 `ok=361 / failed=3 / skipped=40`（共 404 个目标），4 个榜单快照、400 条名次；`worker_pid` 已清空。具体见第 4.2 节。
+
+## 7. 便携发布包：没有系统 Python 也能开箱运行
+
+**背景**：首次用 `git archive` 打出的轻量包（约 1.6 MB）只包含源码/配置/文档，需要对方电脑安装 Python 3.11+。在干净目录中冷启动实测失败：本机 `py` 不存在，`python` 只有 Microsoft Store 的占位程序，`start.bat` 报“Python 3.11+ was not found”后退出。为满足“发给别人用”，最终交付**内置便携 Python 的全量包**，同时保留轻量包作为备选。
+
+**完整包结构**：在源码包基础上增加 `.runtime/python/`（Python 3.12.10 官方 Windows embeddable 发行版）。`python312._pth` 设为：
+
+```
+python312.zip
+.
+Lib\site-packages
+..\..\src
+import site
+```
+
+依赖（与 `requirements.txt` 一致，含 `streamlit/pandas/lxml/httpx/PyYAML/pydantic/openpyxl` 及测试所用 `pytest`）通过主环境 `pip --target` 安装进 `.runtime/python/Lib/site-packages`；项目本身不安装 editable，靠 `._pth` 的 `..\..\src` 导入。`.runtime/` 已加入 `.gitignore`，不进入 Git 历史，只进入完整 zip。
+
+**`start.bat` 的启动优先级**：
+
+1. `.runtime\python\python.exe` 存在 → 直接用它，跳过 Python 检查与依赖安装，`start.bat` 打印 `Using bundled portable Python runtime.`；
+2. 否则用已有 `.venv\Scripts\python.exe`；
+3. 否则尝试 `py -3 -m venv .venv` / `python -m venv .venv`，失败时给出“源码/lite 包需 Python 3.11+，或使用完整包”的提示；
+4. 非 `.runtime` 模式下才检查/安装依赖（清华镜像优先，官方 PyPI 回退，可用 `RANKWATCH_PIP_INDEX` 覆盖）。
+
+**验证（2026-12-21）**：
+
+- 主 `.venv`：`pytest` **331 passed in 3.42s**；`tests/test_worker.py` 7 passed。
+- 便携运行时（`.runtime\python\python.exe`）：`pytest` **331 passed in 3.34s**；`scripts/app_smoke.py` 的 7 个页面在空库与合成历史两种状态下全部 `exceptions=0`。
+- 冷启动：把完整目录复制/解压到干净位置（无 `.venv`、无 `py`/真实系统 Python），执行 `set RANKWATCH_PORT=8502` 后 `start.bat --no-browser` → 输出包含 `Using bundled portable Python runtime.`，`/_stcore/health` 返回 **200 ok**，根页面 200。验证后已停止测试服务。
+- 兼容性修正：`tests/test_worker.py` 的“真实子进程 PID”测试原先假设 `Popen.pid == 启动器 PID`（venv `.exe` 成立），便携版 `python.exe` 直接执行时不成立；已改为同时接受两种解释器形态，主 `.venv` 与便携运行时均通过。
+
+**发布产物**（位于工作区 `release/`，不进 Git）：
+
+- `shower-rank-v0.2.0.zip`：完整包（Windows x64，内置便携 Python 3.12.10 + 全部依赖 + 源码/文档），解压后双击 `start.bat` 即可。
+- `shower-rank-v0.2.0-lite.zip`：轻量包（由 `git archive` 导出，约 1.6 MB），需要对方自备 Python 3.11+，首次联网装依赖。
+- 完整包不包含 `data/`、`.venv/`、`.git/`、测试缓存；对方首次打开是空库。Git 仓库以 `main` + 标签 `v0.2.0` 保存源码版本。
