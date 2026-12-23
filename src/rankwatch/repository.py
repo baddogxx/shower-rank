@@ -120,6 +120,30 @@ class Repository:
     def list_products(self) -> list[dict[str, Any]]:
         return _rows_dict(self.conn.execute("SELECT * FROM products ORDER BY asin"))
 
+    def count_products(self) -> int:
+        """products 表总行数（含从未抓到标题的商品）。"""
+        row = self.conn.execute("SELECT COUNT(*) AS n FROM products").fetchone()
+        return int(row["n"]) if row is not None else 0
+
+    def list_titled_products(self) -> list[dict[str, Any]]:
+        """所有有非空标题的商品（含候选/竞品；products 是全部已知 ASIN 的全集）。
+
+        标题优先取 ``products.title``（榜单卡/商品页都会写入）；若为空则回退到
+        ``product_profiles.title``。返回 ``[{"asin": ..., "title": ...}]``，按 asin 排序。
+        供维护任务（如全量重分类）遍历，不修改任何数据。
+        """
+        rows = self.conn.execute(
+            """
+            SELECT p.asin AS asin,
+                   COALESCE(NULLIF(TRIM(p.title), ''), NULLIF(TRIM(pf.title), '')) AS title
+            FROM products p
+            LEFT JOIN product_profiles pf ON pf.asin = p.asin
+            WHERE COALESCE(NULLIF(TRIM(p.title), ''), NULLIF(TRIM(pf.title), '')) IS NOT NULL
+            ORDER BY p.asin
+            """
+        ).fetchall()
+        return [{"asin": str(row["asin"]), "title": str(row["title"])} for row in rows]
+
     # ------------------------------------------------------------------- pool
     def add_to_pool(
         self,
@@ -990,3 +1014,15 @@ class Repository:
                 (asin, taxonomy_version),
             ).fetchall()
         }
+
+    # -------------------------------------------------------- maintenance helpers
+    def list_labeled_asins(self, taxonomy_version: str, *, auto_only: bool = False) -> set[str]:
+        """拥有指定分类版本标签的 ASIN 集合；``auto_only=True`` 时只算自动标签（locked=0）。
+
+        只读批量 helper：``reclassify --if-version-changed`` 判断“缺失自动标签”时避免逐商品查询。
+        """
+        sql = "SELECT DISTINCT asin FROM product_labels WHERE taxonomy_version = ?"
+        if auto_only:
+            sql += " AND locked = 0"
+        rows = self.conn.execute(sql, (taxonomy_version,)).fetchall()
+        return {str(row["asin"]) for row in rows}

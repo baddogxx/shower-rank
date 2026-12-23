@@ -1,6 +1,6 @@
 # Shower Rank · 浴帘榜单研究台
 
-本地、单用户、**手动刷新**的亚马逊美国站浴帘榜单监测与周度新品分析工具。
+本地、单用户、**手动刷新**的亚马逊美国站浴帘榜单监测与周度新品分析工具；v0.3.0 起支持**在线签名更新**。
 
 覆盖 4 个榜单（每榜 Top 100）：
 
@@ -11,16 +11,19 @@
 
 > 完整架构、数据模型、周度口径与设计取舍见 [v0.2 设计文档](docs/amazon-shower-curtain-rank-monitor-architecture.md)。
 > 实现范围、验收结果与已知限制见 [实现说明](docs/IMPLEMENTATION.md)。
+> 在线更新、签名与发布托管步骤见 [在线更新与发布指南](docs/UPDATE.md)。
 
 ## 一键启动
 
 在项目目录双击 **`start.bat`**（或 `启动.bat`）。完整步骤与常见问题也写在 [使用说明.txt](使用说明.txt) 里，解压后可直接发给使用者。
 
+- `start.bat` 由启动器 `bootstrap/launcher.py` 托管：单实例、启动前自动应用已下载更新、健康检查、新版本起不来自动回滚。
 - **完整发布包**：内置便携 Python 3.12 运行时和全部依赖（`.runtime/`），解压后**无需另装 Python**，通常几秒内启动；请不要删除 `.runtime/`。
 - **源码仓库 / lite 包**：不含 `.runtime/`，首次启动会自动创建 `.venv` 并安装依赖（需要 Windows 10/11、Python 3.11+ 与网络，通常 1–3 分钟）。依赖优先使用清华 PyPI 镜像，失败自动回退官方源；如需自定义镜像，可先设置 `RANKWATCH_PIP_INDEX` 环境变量。
 - 启动后默认自动打开浏览器 `http://127.0.0.1:8501`；若没有自动打开，手动访问该地址即可。
 - 本工具**没有后台定时器**：只有你在「首页 · 刷新」点击 **开始刷新** 才会访问 Amazon。旧数据始终保留；刷新期间旧数据仍可查看。
-- 可选：`set RANKWATCH_PORT=8502` 后启动可换端口；`start.bat --no-browser` 不自动弹浏览器。
+- 可选：`set RANKWATCH_PORT=8502` 后启动可换端口；`start.bat --no-browser` 不自动弹浏览器；`start.bat --no-update` 启动时不检查/套用更新；`start.bat --check-only` 只输出一次更新检查 JSON 后退出。
+- 在线更新默认关闭：只有 `config/update.json` 的 `manifest_url` 配置了更新源（或设置了环境变量 `RANKWATCH_UPDATE_URL`）才会联网检查。
 
 首次打开后：进入「首页 · 刷新」→ 点击「开始刷新」。第一次完整轮次只有 1 天数据，周度页会如实显示「历史不足」，不会把首周所有商品都标成新品。
 
@@ -36,7 +39,7 @@
 | 候选项 | 从最新完整榜单中发现但不在竞品池的 ASIN；显示店铺/品牌（若商品页获取成功）；手动加入竞品池 |
 | 竞品池 | 固定跟踪名单；**掉出 Top 100 后仍继续抓取商品页指标**；查看每个 ASIN 的趋势 |
 | 类型分析 | 5 个维度（形态/材质/风格/功能/尺寸）下的榜单结构与新品分布 |
-| 数据与设置 | 查看路径、数据库大小、备份、schema 版本；清理中断轮次/续跑入口 |
+| 数据与设置 | 查看路径、数据库大小、备份、schema 版本；软件更新（检查/下载/重启）；清理中断轮次/续跑入口 |
 
 类型分类是**可解释的关键词规则**（`config/taxonomy.yaml`，49 个标签，支持人工覆盖），不是黑盒模型；在「周度新品」展开 **查看某条周度明细** 可看到标签详情与命中的标题词，词表后续可逐步调整。
 
@@ -50,6 +53,23 @@
 - 候选商品页失败是软失败：只影响候选项店铺画像，不阻塞榜单发布。
 - 竞品池固定在轮次开始时；轮次进行中加池的竞品从下一轮开始跟踪。
 
+## 在线更新（v0.3.0+）
+
+更新器代码在 `bootstrap/`，独立于看板代码；所有更新都经过签名清单校验，不会裸下载覆盖。发布者完整步骤见 [docs/UPDATE.md](docs/UPDATE.md)（构建/发布脚本只在源码仓库中，不在发布包内）。
+
+**使用者侧**
+
+1. 配置了更新源的版本，启动时 `start.bat` 会自动检查；纯程序更新会自动下载、验签、切换并做启动健康检查，无需手动解压。
+2. 也可以在看板「数据与设置 → 软件更新」中手动「检查更新 → 下载更新 → 重启并更新」。重启按钮要求页面由 `start.bat` 启动，且当前没有刷新 worker 在跑；如果正在刷新，等刷新结束或关闭后重新运行 `start.bat`，启动器会应用已下载的更新。
+3. 需要新便携运行时（`runtime.id` 变化）或跨版本要求的更新，不会被启动器静默替换；界面会给出提示，请使用新版完整包。用户数据 `data/` 永远不被替换；用户修改过的 `config/` 文件会自动保留到 `data/config/` 并在之后优先加载。
+4. 若新版本启动失败，启动器自动回滚到旧版本；也可以用 `bootstrap/updater_cli.py status --json` 查看状态与回滚信息。
+
+**发布者侧**
+
+- `scripts/build_release.py build` 产出完整包、轻量包与 `release/update/stable/`；把该目录上传到任意 HTTPS 静态空间，将 `stable/manifest.json` 的公开 URL 填入 `config/update.json` 的 `manifest_url` 后重新构建，或让使用者设置 `RANKWATCH_UPDATE_URL`。
+- 更新源只是静态文件目录，本项目不包含服务器托管；本地验收可用 `scripts/update_server.py`，正式分发请用 HTTPS。
+- 私钥默认在仓库外 `release-keys/release-1.key`，绝不提交/打包；公钥在 `bootstrap/keys/release-1.pem`。丢失私钥将无法再发布被现有客户端信任的更新。
+
 ## 命令行（开发/排障）
 
 ```powershell
@@ -61,6 +81,9 @@ $env:PYTHONPATH = "src"
 .venv\Scripts\python.exe -m rankwatch.cli export-week --week 2026-12-14
 .venv\Scripts\python.exe -m rankwatch.cli pool add B0GZ497B7Q --note "竞品A"
 .venv\Scripts\python.exe -m rankwatch.cli backup
+.venv\Scripts\python.exe -m rankwatch.cli reclassify --if-version-changed --json
+.venv\Scripts\python.exe bootstrap\updater_cli.py status --json
+.venv\Scripts\python.exe bootstrap\updater_cli.py check --json
 ```
 
 测试：
@@ -71,12 +94,13 @@ $env:PYTHONPATH = "src"
 
 ## 发布包（发给别人用）
 
-`release/` 目录下提供两种压缩包，均不包含你的 `data/` 数据库、备份与日志：
+`release/` 目录下提供两种 v0.3.0 压缩包，均不包含 `data/` 数据、备份、日志、发布脚本与测试：
 
-- **`shower-rank-v0.2.0.zip`（完整包，推荐）**：内置 Windows x64 便携 Python 3.12.10 运行时与全部依赖；对方解压到本地文件夹后双击 `start.bat` 即可，**无需安装 Python、无需联网装依赖**。请保留 `.runtime/` 文件夹，不要删除；不要直接在压缩包预览窗口里运行。详见包内 [使用说明.txt](使用说明.txt)。
-- **`shower-rank-v0.2.0-lite.zip`（轻量包）**：只有源码、配置、测试和文档（约 1.6 MB）；对方需要自备 Python 3.11+，首次启动会自动联网安装依赖。
+- **`shower-rank-v0.3.0.zip`（完整包，推荐）**：内置 Windows x64 便携 Python 3.12.10 运行时与全部依赖（约 109 MB）；对方解压到本地文件夹后双击 `start.bat` 即可，**无需安装 Python、无需联网装依赖**。请保留 `.runtime/` 文件夹，不要删除；不要直接在压缩包预览窗口里运行。详见包内 [使用说明.txt](使用说明.txt)。
+- **`shower-rank-v0.3.0-lite.zip`（轻量包）**：只有运行所需源码、配置、更新组件和文档（约 0.21 MB）；对方需要自备 Python 3.11+，首次启动会自动联网安装依赖。
+- **`release/update/stable/`**：更新源静态目录，含 `app-0.3.0.zip`、`runtime-win-py312.10-r1.zip`、`manifest.json` 与 `manifest.json.sig`；不要把它和完整包混为一谈。
 
-发布包由 `main` 分支标签 `v0.2.0` 构建，不纳入 Git 历史。完整包的环境来源、验证记录与限制见 [IMPLEMENTATION.md](docs/IMPLEMENTATION.md) 第 7 节。
+发布包由 `main` 分支标签 `v0.3.0` 构建，不纳入 Git 历史。完整包的环境来源、验证记录与限制见 [IMPLEMENTATION.md](docs/IMPLEMENTATION.md) 第 7、8 节。
 
 ## ⚠️ 已知限制（请先看）
 
@@ -102,5 +126,11 @@ $env:PYTHONPATH = "src"
 
 ### 从压缩包首次启动要注意什么
 
-- 解压后双击 `start.bat`（或先看包内 `使用说明.txt`）。首次启动需要联网安装依赖，可能要等 1–3 分钟；安装完成后会自动打开浏览器。
+- 解压后双击 `start.bat`（或先看包内 `使用说明.txt`）。完整包已内置运行时，通常几秒内启动；lite/源码包首次启动需要联网安装依赖，可能要等 1–3 分钟。
 - 压缩包不含 `.venv/` 和 `data/`，所以第一个打开的人看到的是空库，需要从零开始手动刷新、逐日积累历史。
+
+### 在线更新检查失败 / 新版本启动失败怎么办
+
+- 先确认 `config/update.json` 的 `manifest_url` 可被本机访问（正式环境必须 HTTPS；本地验收可用 `http://127.0.0.1` 或 `http://localhost`），并检查 `bootstrap/updater_cli.py status --json` 的 `last_error` 与 `.update/state.json`。
+- 新版本启动健康检查失败会自动回滚，旧版本继续服务；查看 `.update/launcher.log` 与 `last_apply`。若自动回滚也失败，可按 [docs/UPDATE.md](docs/UPDATE.md) 的手动恢复步骤处理（`data/` 不会被更新过程删除）。
+- 更新不会在刷新 worker 运行时执行；如在页面点了「重启并更新」但没反应，检查是否从 `start.bat` 启动、是否仍有刷新任务在跑，或关闭后重新双击 `start.bat`。

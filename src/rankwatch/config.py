@@ -2,13 +2,25 @@
 
 所有业务规则（时区、回看窗口、重试次数、TTL）都来自配置；代码里不写死类目
 或榜单名次。四个榜单的显示名、类目节点和 URL 只在 YAML 中维护。
+
+用户覆盖（v0.3.0）
+------------------
+发行包自带的 ``<root>/config/`` 是只读默认值；用户可覆盖的配置放在数据目录下的
+``<data_dir>/config/``（默认 ``data/config/``），升级程序时不会被覆盖：
+
+* ``<data_dir>/config/settings.yaml``：与根 ``config/settings.yaml`` 深合并，
+  只需写想改的键（嵌套 mapping 递归合并，其余值整体替换）；文件不存在或为空则
+  完全沿用根配置。
+* ``<data_dir>/config/taxonomy.yaml``：若存在则整体替代根 ``config/taxonomy.yaml``
+  （分类规则是结构化 YAML，不做逐条合并，避免半套规则产生歧义）。
 """
 from __future__ import annotations
 
 import os
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 import yaml
@@ -117,6 +129,12 @@ class AppPaths:
     logs_dir: Path
     exports_dir: Path
     taxonomy_file: Path
+    #: 用户覆盖配置目录（``<data_dir>/config``）；旧调用方只传前 9 个字段时自动补齐。
+    user_config_dir: Path | None = None
+
+    def __post_init__(self) -> None:
+        if self.user_config_dir is None:
+            object.__setattr__(self, "user_config_dir", self.data_dir / "config")
 
     def ensure_dirs(self) -> None:
         for directory in (self.data_dir, self.raw_dir, self.backups_dir, self.logs_dir, self.exports_dir):
@@ -138,6 +156,8 @@ def resolve_paths(
     """解析路径。优先级：显式参数 > 环境变量 > 项目默认。
 
     测试可以只传 data_dir/db_path 指向临时目录，配置仍从项目根 config/ 读取。
+    ``user_config_dir`` 固定为 ``<data_dir>/config``；其中的 ``taxonomy.yaml``
+    若存在则覆盖根 ``config/taxonomy.yaml``（settings.yaml 的覆盖在 load_settings 中合并）。
     """
     root_value = root if root is not None else os.environ.get("RANKWATCH_HOME") or PROJECT_ROOT
     rootp = Path(root_value).expanduser().resolve()
@@ -145,6 +165,9 @@ def resolve_paths(
     datap = Path(data_value).expanduser().resolve() if data_value else (rootp / "data").resolve()
     db_value = db_path if db_path is not None else os.environ.get("RANKWATCH_DB")
     dbp = Path(db_value).expanduser().resolve() if db_value else (datap / "rankwatch.db").resolve()
+    user_config_dir = (datap / "config").resolve()
+    taxonomy_override = user_config_dir / "taxonomy.yaml"
+    taxonomy_file = taxonomy_override if taxonomy_override.is_file() else (rootp / "config" / "taxonomy.yaml")
     return AppPaths(
         root=rootp,
         config_dir=rootp / "config",
@@ -154,7 +177,8 @@ def resolve_paths(
         backups_dir=datap / "backups",
         logs_dir=datap / "logs",
         exports_dir=datap / "exports",
-        taxonomy_file=rootp / "config" / "taxonomy.yaml",
+        taxonomy_file=taxonomy_file,
+        user_config_dir=user_config_dir,
     )
 
 
@@ -167,10 +191,49 @@ def _load_yaml(path: Path) -> dict:
     return data
 
 
-def load_settings(root: str | Path | None = None) -> Settings:
-    """读取项目配置并校验明显错误。"""
-    rootp = Path(root).expanduser().resolve() if root is not None else PROJECT_ROOT
+def deep_merge(base: Mapping[str, Any], override: Mapping[str, Any]) -> dict[str, Any]:
+    """递归合并两个 mapping，返回新 dict（不修改入参）。
+
+    两边都是 mapping 的键递归合并；其余情况（标量、list、None，或两侧类型不一致）
+    由 ``override`` 整体替换 ``base``。可用于 ``load_settings`` 的根配置 + 用户覆盖。
+    """
+    merged: dict[str, Any] = {
+        key: dict(value) if isinstance(value, Mapping) else value for key, value in base.items()
+    }
+    for key, value in override.items():
+        if isinstance(value, Mapping):
+            existing = merged.get(key)
+            merged[key] = deep_merge(existing if isinstance(existing, Mapping) else {}, value)
+        else:
+            merged[key] = value
+    return merged
+
+
+def _settings_data_dir(rootp: Path, data_dir: str | Path | None) -> Path:
+    """解析 settings 覆盖所在的数据目录：显式参数 > RANKWATCH_DATA_DIR > <root>/data。"""
+    value = data_dir if data_dir is not None else os.environ.get("RANKWATCH_DATA_DIR")
+    return Path(value).expanduser().resolve() if value else (rootp / "data").resolve()
+
+
+def load_settings(root: str | Path | None = None, *, data_dir: str | Path | None = None) -> Settings:
+    """读取项目配置并校验明显错误。
+
+    根 ``<root>/config/settings.yaml`` 提供默认值；``<data_dir>/config/settings.yaml``
+    若存在则深合并覆盖（与 ``resolve_paths`` 的 RANKWATCH_HOME / RANKWATCH_DATA_DIR
+    语义一致）。``boards.yaml`` 仍只从根 ``config/`` 读取。
+    """
+    if root is not None:
+        rootp = Path(root).expanduser().resolve()
+    else:
+        root_value = os.environ.get("RANKWATCH_HOME")
+        rootp = Path(root_value).expanduser().resolve() if root_value else PROJECT_ROOT
+    datap = _settings_data_dir(rootp, data_dir)
     s = _load_yaml(rootp / "config" / "settings.yaml")
+    override_path = datap / "config" / "settings.yaml"
+    if override_path.is_file():
+        override = _load_yaml(override_path)
+        if override:
+            s = deep_merge(s, override)
     bdoc = _load_yaml(rootp / "config" / "boards.yaml")
     raw_boards = bdoc.get("boards") or []
     if not raw_boards:

@@ -1,4 +1,4 @@
-"""命令行入口：刷新、初始化、查询状态、竞品池维护、备份。
+"""命令行入口：刷新、初始化、查询状态、竞品池维护、备份、数据维护（重分类）。
 
 后台刷新 Worker 由 UI 启动为 `python -m rankwatch.cli refresh --run-id N`，
 也可以用同一命令在前台手动执行刷新。所有命令都不依赖 Streamlit。
@@ -238,6 +238,78 @@ def cmd_export_week(args: argparse.Namespace, paths: AppPaths, settings: Setting
         conn.close()
 
 
+def _print_reclassify_summary(stats: dict[str, Any]) -> None:
+    version = stats.get("taxonomy_version")
+    if stats.get("noop"):
+        print(
+            f"分类版本 {version} 已应用，无需重分类"
+            f"（有标题商品 {stats.get('total', 0)} 个，无标题 {stats.get('skipped_no_title', 0)} 个）。"
+        )
+        return
+    reason = {
+        "first_run": "首次运行",
+        "version_changed": "分类版本变化",
+        "forced": "手动全量重分类",
+    }.get(str(stats.get("reason")), "全量重分类")
+    print(f"重分类完成（{reason} · taxonomy {version}）：")
+    print(
+        f"  有标题 {stats.get('total', 0)} 个 · 已处理 {stats.get('processed', 0)} · "
+        f"跳过 {stats.get('skipped', 0)} · 无标题 {stats.get('skipped_no_title', 0)} · "
+        f"写入标签 {stats.get('labels_written', 0)} 行 · "
+        f"保留锁定维度 {stats.get('locked_dimensions', 0)} · 失败 {stats.get('failed', 0)}"
+    )
+    if stats.get("recorded"):
+        print(f"  已记录 taxonomy_applied_version = {version}")
+    elif int(stats.get("failed", 0)) > 0:
+        print("  未记录 taxonomy_applied_version（存在失败商品，下次启动会重试全量重分类）。")
+
+
+def cmd_reclassify(args: argparse.Namespace, paths: AppPaths, settings: Settings) -> int:
+    """按当前 taxonomy 重分类商品标签。
+
+    * 默认：无视版本记录，立即全量重分类（成功后同样记录 taxonomy_applied_version）；
+    * ``--if-version-changed``：启动时幂等入口——版本未变且已应用则不做任何事；
+    * ``--json``：只向 stdout 打印一个 JSON 对象（统计），便于启动器/脚本解析。
+    """
+    from .maintenance import (
+        TAXONOMY_APPLIED_KEY,
+        ensure_taxonomy_applied,
+        reclassify_all,
+        taxonomy_applied_version,
+    )
+    from .taxonomy import load_taxonomy
+
+    repo, conn = _open_repo(paths)
+    try:
+        taxonomy = load_taxonomy(paths.taxonomy_file)
+        if args.if_version_changed:
+            stats = ensure_taxonomy_applied(repo, taxonomy)
+        else:
+            previous = taxonomy_applied_version(repo)
+            stats = reclassify_all(repo, taxonomy)
+            recorded = int(stats.get("failed", 0)) == 0
+            if recorded:
+                repo.set_state(TAXONOMY_APPLIED_KEY, str(taxonomy.version))
+            stats.update(
+                {
+                    "previous_version": previous,
+                    "applied": True,
+                    "noop": False,
+                    "reason": "forced",
+                    "recorded": recorded,
+                }
+            )
+        if args.json:
+            print(json.dumps(stats, ensure_ascii=False))
+        else:
+            _print_reclassify_summary(stats)
+            for item in stats.get("errors") or []:
+                print(f"  ! {item.get('asin')}: {item.get('error')}", file=sys.stderr)
+        return 0 if int(stats.get("failed", 0)) == 0 else 1
+    finally:
+        conn.close()
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="rankwatch",
@@ -281,6 +353,15 @@ def build_parser() -> argparse.ArgumentParser:
     pp = psub.add_parser("remove")
     pp.add_argument("asins", nargs="+")
     p.set_defaults(func=cmd_pool)
+
+    p = sub.add_parser("reclassify", help="按当前 taxonomy 重新分类商品标签")
+    p.add_argument(
+        "--if-version-changed",
+        action="store_true",
+        help="仅当 taxonomy 版本变化或首次运行时才全量重分类；已应用则直接跳过（启动时调用）",
+    )
+    p.add_argument("--json", action="store_true", help="只向 stdout 输出 JSON 统计")
+    p.set_defaults(func=cmd_reclassify)
     return parser
 
 
@@ -289,7 +370,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     try:
         paths = resolve_paths(root=args.root, data_dir=args.data_dir, db_path=args.db)
-        settings = load_settings(paths.root)
+        settings = load_settings(paths.root, data_dir=paths.data_dir)
         return int(args.func(args, paths, settings))
     except KeyboardInterrupt:
         print("已中断。本轮标为 interrupted，可继续。", file=sys.stderr)

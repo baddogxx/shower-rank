@@ -4,8 +4,6 @@ cd /d "%~dp0"
 set "PYTHONUTF8=1"
 
 if not defined RANKWATCH_PORT set "RANKWATCH_PORT=8501"
-set "HEADLESS=false"
-if /i "%~1"=="--no-browser" set "HEADLESS=true"
 
 set "PY="
 if exist ".runtime\python\python.exe" set "PY=.runtime\python\python.exe"
@@ -29,7 +27,7 @@ set "PY=.venv\Scripts\python.exe"
 :deps
 if exist ".runtime\python\python.exe" goto :run
 
-"%PY%" -c "import streamlit, pandas, lxml, httpx, yaml, pydantic, openpyxl" >nul 2>nul
+"%PY%" -c "import streamlit, pandas, lxml, httpx, yaml, pydantic, openpyxl, cryptography" >nul 2>nul
 if not errorlevel 1 goto :run
 
 echo [Shower Rank] Installing dependencies from requirements.txt...
@@ -47,10 +45,8 @@ if defined RANKWATCH_PIP_INDEX (
 if errorlevel 1 goto :fail
 
 :run
-echo [Shower Rank] Serving at http://127.0.0.1:%RANKWATCH_PORT%
-echo [Shower Rank] Press Ctrl+C in this window to stop.
 if exist ".runtime\python\python.exe" echo [Shower Rank] Using bundled portable Python runtime.
-"%PY%" -m streamlit run "src\rankwatch\app.py" --server.address 127.0.0.1 --server.port %RANKWATCH_PORT% --server.headless %HEADLESS% --browser.gatherUsageStats false
+"%PY%" "bootstrap\launcher.py" %*
 if errorlevel 1 goto :fail
 exit /b 0
 

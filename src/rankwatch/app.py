@@ -32,8 +32,7 @@ from zoneinfo import ZoneInfo
 import pandas as pd
 import streamlit as st
 
-from . import queries as q
-from . import worker
+from . import __version__, queries as q, update_ui, worker
 from .config import AppPaths, Settings, load_settings, resolve_paths
 from .db import backup_database, connect, db_size_bytes, get_schema_version, init_db
 from .refresh import RefreshService
@@ -1302,9 +1301,9 @@ def _page_types(repo: Repository, settings: Settings, paths: AppPaths, taxonomy:
 # --------------------------------------------------------------------------- data & settings
 def _page_data(repo: Repository, settings: Settings, paths: AppPaths, taxonomy: Taxonomy | None, taxonomy_error: str | None) -> None:
     st.title("数据与设置")
-    st.caption("本机数据位置、备份、刷新历史、后台日志与分类字典。")
+    st.caption("本机数据位置、备份、刷新历史、后台日志、分类字典与软件更新。")
     _render_flash()
-    tab1, tab2, tab3 = st.tabs(["🗂 数据与备份", "📜 刷新历史与日志", "📚 分类字典"])
+    tab1, tab2, tab3, tab4 = st.tabs(["🗂 数据与备份", "📜 刷新历史与日志", "📚 分类字典", "软件更新"])
     with tab1:
         latest = q.latest_published_run(repo)
         raw_count = repo.conn.execute("SELECT COUNT(*) AS n FROM raw_pages").fetchone()["n"]
@@ -1429,6 +1428,9 @@ def _page_data(repo: Repository, settings: Settings, paths: AppPaths, taxonomy: 
             )
         else:
             st.caption("分类规则未加载，无法展示。")
+
+    with tab4:
+        update_ui.render_update_panel(repo=repo, current_version=__version__)
 
 
 # --------------------------------------------------------------------------- app

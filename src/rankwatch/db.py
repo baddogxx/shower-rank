@@ -1,16 +1,29 @@
-"""SQLite 连接、schema、事务与备份。
+"""SQLite 连接、schema、顺序迁移、事务与备份。
 
 实现选择：标准库 sqlite3（WAL 模式），不引入 ORM/迁移框架；数据库只是本地
 单用户文件，便于复制备份。v0.2 文档中的 13 张表在此落地，字段为实际实现口径。
+
+迁移约定（v0.3.0）
+------------------
+* 版本号存放在 SQLite 内置的 ``PRAGMA user_version``；:data:`SCHEMA_VERSION` 是
+  程序支持的最新版本。
+* :data:`MIGRATIONS` 是 ``Migration`` 的有序列表，必须恰好覆盖 ``1..SCHEMA_VERSION``。
+  每个迁移只在数据库版本低于它时执行一次；每个迁移（含更新 ``user_version``）
+  在同一个 ``BEGIN IMMEDIATE`` 事务内完成，失败整条回滚，不会留下半套结构。
+* 已发布的迁移视为不可变：以后改 schema 只能追加新版本，不要改旧迁移。
+* ``init_db`` 幂等：已是最新版本时不再执行迁移，只重放幂等的初始化 DDL
+  （``CREATE ... IF NOT EXISTS``）以补齐可能缺失的表/索引；数据库版本高于
+  ``SCHEMA_VERSION`` 时拒绝运行并报错。
 """
 from __future__ import annotations
 
 import shutil
 import sqlite3
 from contextlib import contextmanager
+from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
-from typing import Iterator
+from typing import Callable, Iterator
 
 from .config import AppPaths
 from .timeutil import utc_now
@@ -200,6 +213,64 @@ CREATE INDEX IF NOT EXISTS idx_labels_dim ON product_labels(taxonomy_version, di
 """
 
 
+@dataclass(frozen=True)
+class Migration:
+    """一次顺序 schema 迁移。
+
+    Attributes:
+        version: 目标 schema 版本（从 1 开始连续递增）。
+        name: 迁移的简短名称，仅用于报错/日志。
+        apply: 在迁移事务内执行的函数，接收已开启事务的连接；不得自行 commit
+            （也不要调用 ``executescript``，它会隐式提交）。可以执行多条 DDL/DML。
+    """
+
+    version: int
+    name: str
+    apply: Callable[[sqlite3.Connection], None]
+
+
+def _apply_initial_schema(conn: sqlite3.Connection) -> None:
+    """v1 初始 schema：11 张业务表与索引。"""
+    _execute_script(conn, SCHEMA_SQL)
+
+
+#: 顺序迁移列表。只允许在末尾追加新版本（同时提升 SCHEMA_VERSION）。
+MIGRATIONS: tuple[Migration, ...] = (
+    Migration(version=1, name="initial_schema", apply=_apply_initial_schema),
+)
+
+
+def _execute_script(conn: sqlite3.Connection, script: str) -> None:
+    """逐条执行 SQL 脚本，但不隐式提交（与 ``executescript`` 不同）。
+
+    供迁移在显式事务内执行多语句 DDL；用 ``sqlite3.complete_statement`` 判断语句边界。
+    """
+    buffer = ""
+    for line in script.splitlines(keepends=True):
+        buffer += line
+        if sqlite3.complete_statement(buffer):
+            statement = buffer.strip()
+            buffer = ""
+            if statement:
+                conn.execute(statement)
+    tail = buffer.strip()
+    if tail:
+        conn.execute(tail)
+
+
+def _validate_migrations(migrations: tuple[Migration, ...], target_version: int) -> None:
+    """校验迁移列表恰好覆盖 1..target_version 且名称唯一，防止漏版本/重复执行。"""
+    versions = [m.version for m in migrations]
+    expected = list(range(1, target_version + 1))
+    if versions != expected:
+        raise RuntimeError(
+            f"数据库迁移列表与 SCHEMA_VERSION 不一致: 期望版本 {expected}，实际 {versions}"
+        )
+    names = [m.name for m in migrations]
+    if any(not name for name in names) or len(set(names)) != len(names):
+        raise RuntimeError("数据库迁移名称必须非空且唯一")
+
+
 def connect(db_path: str | Path) -> sqlite3.Connection:
     """打开连接并设置 pragma。调用方负责 init_db 和 close。"""
     target = str(db_path)
@@ -223,7 +294,14 @@ def get_schema_version(conn: sqlite3.Connection) -> int:
 
 
 def init_db(db_path: str | Path) -> None:
-    """建表（幂等）。已有更高版本 schema 时拒绝运行。"""
+    """按顺序应用待执行的迁移（幂等）。已有更高版本 schema 时拒绝运行。
+
+    * 全新数据库（``user_version = 0``）或旧版本数据库：只执行版本号大于当前
+      ``user_version`` 的迁移，每个迁移单独一个事务并推进 ``user_version``；
+    * 已是最新版本：不重复执行迁移，只重放 ``CREATE ... IF NOT EXISTS`` 初始化 DDL
+      以补齐缺失的表/索引，不改变任何已有数据；
+    * ``user_version > SCHEMA_VERSION``：抛出 ``RuntimeError``，不触碰数据库。
+    """
     conn = connect(db_path)
     try:
         version = get_schema_version(conn)
@@ -231,14 +309,18 @@ def init_db(db_path: str | Path) -> None:
             raise RuntimeError(
                 f"数据库 schema 版本 {version} 高于程序支持的 {SCHEMA_VERSION}，请升级程序或恢复旧备份"
             )
-        if version == 0:
-            conn.executescript(SCHEMA_SQL)
-            conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
-        elif version == SCHEMA_VERSION:
-            # 补齐可能缺失的表/索引（IF NOT EXISTS）
-            conn.executescript(SCHEMA_SQL)
-        else:
+        if version < 0:
             raise RuntimeError(f"不支持的数据库 schema 版本: {version}")
+        migrations = tuple(MIGRATIONS)
+        _validate_migrations(migrations, SCHEMA_VERSION)
+        pending = [migration for migration in migrations if migration.version > version]
+        if not pending:
+            # 补齐可能缺失的表/索引（IF NOT EXISTS）；不重跑迁移、不动数据。
+            conn.executescript(SCHEMA_SQL)
+        for migration in pending:
+            with transaction(conn):
+                migration.apply(conn)
+                conn.execute(f"PRAGMA user_version = {migration.version}")
     finally:
         conn.close()
 

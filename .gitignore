@@ -8,6 +8,7 @@ __pycache__/
 
 # Runtime data (database, raw HTML, backups, logs, exports)
 data/
+.update/
 
 # Local scratch
 pip-install-*/
