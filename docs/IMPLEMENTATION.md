@@ -1,4 +1,8 @@
-# Shower Rank v0.2 · 实现与验收说明
+# Shower Rank v0.2 · 实现与验收说明（历史记录）
+
+> **历史文档**：本文记录 v0.2 的实现与真实网络验收（2026-12-18 / 12-21）。当前版本为 **v0.3.0**，系统架构见 [ARCHITECTURE.md](ARCHITECTURE.md)，在线更新与发布见 [UPDATE.md](UPDATE.md)；v0.3.0 的更新与测试摘要见文末“v0.3.0 补充”。
+>
+> 文中的测试数量（331 项）、发布产物（v0.2.0）、启动器行为与“未实现”清单均属于 v0.2 当时状态，不代表当前版本。
 
 - 日期：2026-12-18（Asia/Shanghai）
 - 对应设计：[v0.2 架构与口径](amazon-shower-curtain-rank-monitor-architecture.md)
@@ -190,3 +194,12 @@ import site
 - `shower-rank-v0.2.0.zip`：完整包（Windows x64，内置便携 Python 3.12.10 + 全部依赖 + 源码/文档），解压后双击 `start.bat` 即可。
 - `shower-rank-v0.2.0-lite.zip`：轻量包（由 `git archive` 导出，约 1.6 MB），需要对方自备 Python 3.11+，首次联网装依赖。
 - 完整包不包含 `data/`、`.venv/`、`.git/`、测试缓存；对方首次打开是空库。Git 仓库以 `main` + 标签 `v0.2.0` 保存源码版本。
+
+---
+
+## 附：v0.3.0 补充（2026-12-23）
+
+- v0.3.0 在 v0.2 的业务功能之上加入 `bootstrap/` 启动/更新器、Ed25519 签名清单与静态更新源、完整包 / lite 包、内置便携运行时 `.runtime`（完整包）及更新回滚。业务数据口径（4 榜、周度、分类、竞品池）不变。
+- 自动化测试：全量 `pytest` **884 项通过**；Streamlit AppTest 冒烟覆盖 7 个页面（空库与合成历史）。
+- 更新验收：`scripts/update_smoke.py` 完成静态校验与本地端到端演练（0.3.0 → 0.3.1 临时验收源：应用更新、runtime 替换、配置迁移、篡改验签失败、回滚）；临时验收源已清理。完整规则见 [UPDATE.md](UPDATE.md)。
+- 当前系统架构、模块职责、数据流与数据模型见 [ARCHITECTURE.md](ARCHITECTURE.md)。以上 v0.2 正文中的测试数、产物版本和“未实现”清单为历史记录。

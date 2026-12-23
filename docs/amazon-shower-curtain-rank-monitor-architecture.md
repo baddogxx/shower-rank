@@ -1,9 +1,13 @@
 # 亚马逊浴帘榜单监测与周度新品分析：架构与设计定稿
 
-> 版本：v0.2（定稿）· 2026-12-18  
-> 适用：个人本机、单用户 · amazon.com（US）· Shower Curtains / Shower Curtain Sets · Best Sellers + New Releases  
-> 状态：架构与口径已定稿，v0.2 已落地实现（2026-12-18）；实现与验收结果见 [实现与验收说明](IMPLEMENTATION.md)。  
-> 本版取代 v0.1 草案（v0.1 草案原稿不在本发布包内）。本文件保留架构、口径与设计取舍；代码见项目根 `src/rankwatch/`。
+> 版本：v0.2（设计底稿）· 2026-12-18
+
+> **当前实现（v0.3.0）的系统架构见 [ARCHITECTURE.md](ARCHITECTURE.md)**；在线更新见 [UPDATE.md](UPDATE.md)；v0.2 验收历史见 [IMPLEMENTATION.md](IMPLEMENTATION.md)。
+
+> 适用：个人本机 · amazon.com（US）· Shower Curtains / Shower Curtain Sets · Best Sellers + New Releases
+
+> 状态：本文件保留 v0.2 时期的需求调研、周度口径推导与分类设计，作为历史设计底稿；与当前实现或 [ARCHITECTURE.md](ARCHITECTURE.md) 不一致处，以后者为准。
+> 本版取代 v0.1 草案（v0.1 草案原稿不在本发布包内）。代码见项目根 `src/rankwatch/`。
 
 ---
 

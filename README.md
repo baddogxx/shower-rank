@@ -1,6 +1,6 @@
 # Shower Rank · 浴帘榜单研究台
 
-本地、单用户、**手动刷新**的亚马逊美国站浴帘榜单监测与周度新品分析工具；v0.3.0 起支持**在线签名更新**。
+本地运行、面向个人用户（每份安装的数据互相独立）、**手动刷新**的亚马逊美国站浴帘榜单监测与周度新品分析工具；v0.3.0 起支持**面向分发的在线签名更新**。
 
 覆盖 4 个榜单（每榜 Top 100）：
 
@@ -9,9 +9,10 @@
 | 浴帘套装（节点 13159327011） | Best Sellers | New Releases |
 | 浴帘（节点 13749881） | Best Sellers | New Releases |
 
-> 完整架构、数据模型、周度口径与设计取舍见 [v0.2 设计文档](docs/amazon-shower-curtain-rank-monitor-architecture.md)。
-> 实现范围、验收结果与已知限制见 [实现说明](docs/IMPLEMENTATION.md)。
-> 在线更新、签名与发布托管步骤见 [在线更新与发布指南](docs/UPDATE.md)。
+> 当前架构、进程模型、数据流与在线更新设计见 [系统架构（v0.3.0）](docs/ARCHITECTURE.md)（含架构总览图）。
+> 在线更新、签名与发布托管步骤见 [在线更新与发布指南](docs/UPDATE.md)；v0.2 实现验收历史见 [实现说明](docs/IMPLEMENTATION.md)；v0.2 需求与周度/分类设计底稿见 [架构设计定稿（v0.2）](docs/amazon-shower-curtain-rank-monitor-architecture.md)。
+
+![Shower Rank v0.3.0 系统架构总览](docs/assets/architecture-overview.png)
 
 ## 一键启动
 
@@ -43,10 +44,25 @@
 
 类型分类是**可解释的关键词规则**（`config/taxonomy.yaml`，49 个标签，支持人工覆盖），不是黑盒模型；在「周度新品」展开 **查看某条周度明细** 可看到标签详情与命中的标题词，词表后续可逐步调整。
 
+## 配置
+
+默认配置在 `config/`：
+
+| 文件 | 作用 |
+|---|---|
+| `boards.yaml` | 4 个榜单的 ID、类目节点、页面 URL、期望页数与条数（每榜 2 页 × 50 条） |
+| `settings.yaml` | 刷新节奏/重试/超时、周度门槛、原始页与备份保留策略 |
+| `taxonomy.yaml` | 5 维 49 个类型标签与关键词规则 |
+| `update.json` | 在线更新源地址 `manifest_url`、频道 `channel`、启动时是否自动检查 `auto_check` |
+
+- **用户覆盖**：`data/config/settings.yaml` 深合并；`data/config/taxonomy.yaml` 整体替代；`data/config/update.json` 覆盖更新配置。`data/config/boards.yaml` 目前只保留、不加载，修改榜单请改根 `config/boards.yaml`。
+- **环境变量**：`RANKWATCH_HOME`（安装根）、`RANKWATCH_DATA_DIR`（数据目录，默认 `data/`）、`RANKWATCH_PORT`（看板端口，默认 8501）、`RANKWATCH_UPDATE_URL`（临时更新源，仅覆盖 `manifest_url`）、`RANKWATCH_PIP_INDEX`（lite/源码包安装依赖的 PyPI 镜像）。
+- **更新源配置的优先级**（低 → 高）：随包 `config/update.json` → 用户 `data/config/update.json` → `RANKWATCH_UPDATE_URL`。`config/update.json` 是受管文件，升级时会被新版本替换；需要长期保留的地址请放 `data/config/update.json`。
+
 ## 数据与口径
 
 - 所有数据都在本机 `data/`：SQLite `data/rankwatch.db`、原始 HTML、日志 `data/logs/`、备份 `data/backups/`、导出 `data/exports/`。不会上传到任何地方。
-- 首轮真实运行后 `data/` 约 745MB（主要是候选商品页原始 HTML），备份约 800MB；`data/` 与 `.venv/` 都不纳入 git，也不会打进分享压缩包。
+- 一次真实完整运行后 `data/` 约 1.42GB（SQLite 约 710MB + 自动备份约 710MB，数据库内原始商品页 HTML 占绝大部分）；`data/` 与 `.venv/` 都不纳入 git，也不会打进分享压缩包。
 - 同一自然日（`Asia/Shanghai`）重复点击刷新只计为 1 个采集日；漏刷的天不会被当成「掉榜」。
 - 周度新品需要至少 **21 个有效历史采集日**（回看 28 天）才给出「新品/回榜」结论；不足时显示「历史不足」。这是手动刷新模式下对数据质量的诚实保护。
 - 一轮刷新只有在 **4 个榜全部成功 + 所有竞品全部成功** 后才整体发布；任何硬目标失败都不发布，旧快照保持可读，可修复后继续该轮。
@@ -56,6 +72,8 @@
 ## 在线更新（v0.3.0+）
 
 更新器代码在 `bootstrap/`，独立于看板代码；所有更新都经过签名清单校验，不会裸下载覆盖。发布者完整步骤见 [docs/UPDATE.md](docs/UPDATE.md)（构建/发布脚本只在源码仓库中，不在发布包内）。
+
+> **当前启用状态**：本仓库和 v0.3.0 发布包中的 `config/update.json` 默认 `manifest_url` 为空，**开箱不会检查更新**。要让分发出去的软件能在线更新，需要发布者先把 `release/update/stable/` 托管到 HTTPS 静态空间，再配置更新源地址（推荐写使用者侧的 `data/config/update.json`，或构建前写入 `config/update.json`）。本项目不包含公网托管服务；本地可用 `scripts/update_server.py` 演练。**完整包和轻量包都必须各自配置可访问的更新源；配置只影响“检查更新”，不影响软件正常运行。**
 
 **使用者侧**
 
@@ -100,7 +118,7 @@ $env:PYTHONPATH = "src"
 - **`shower-rank-v0.3.0-lite.zip`（轻量包）**：只有运行所需源码、配置、更新组件和文档（约 0.21 MB）；对方需要自备 Python 3.11+，首次启动会自动联网安装依赖。
 - **`release/update/stable/`**：更新源静态目录，含 `app-0.3.0.zip`、`runtime-win-py312.10-r1.zip`、`manifest.json` 与 `manifest.json.sig`；不要把它和完整包混为一谈。
 
-发布包由 `main` 分支标签 `v0.3.0` 构建，不纳入 Git 历史。完整包的环境来源、验证记录与限制见 [IMPLEMENTATION.md](docs/IMPLEMENTATION.md) 第 7、8 节。
+发布包由 `main` 分支标签 `v0.3.0` 构建，不纳入 Git 历史。系统架构与数据模型见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)；更新协议与发布步骤见 [docs/UPDATE.md](docs/UPDATE.md)；v0.2 时期的真实网络验收记录见 [实现说明](docs/IMPLEMENTATION.md)。
 
 ## ⚠️ 已知限制（请先看）
 

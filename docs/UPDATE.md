@@ -9,6 +9,8 @@ shower-rank 0.3.0 起支持“应用内检查更新 → 下载并验签 → 重�
 整条链路不依赖任何第三方更新框架：发布侧只使用 `cryptography` 与 Python 标准库，客户端只使用
 内置的 `bootstrap/` 脚本（Ed25519 验签由 `cryptography` 提供，已随完整包/便携运行时分发）。
 
+> 系统整体架构、运行单元与在线更新的设计取舍见 [ARCHITECTURE.md](ARCHITECTURE.md)；本文聚焦更新协议、发布与排障操作。
+
 > 范围说明：`scripts/`（构建、静态托管、冒烟）与 `tests/` 是**源码仓库里的开发/发布工具**，
 > 不会进入 `app-*.zip`、`shower-rank-v*-lite.zip`，也不会进入 `shower-rank-v*.zip` 的
 > `shower-rank/` 目录。使用者只需要 `bootstrap/`、`config/`、`src/`、`docs/` 与启动脚本；
@@ -431,7 +433,7 @@ print('extracted', sum(1 for _ in dst.rglob('*')))
 ```
 
 构建只清理“本次版本”的旧产物（同名 app/runtime/manifest/sig/full/lite），不会删除其它版本（如
-`shower-rank-v0.2.0.zip`）。可用 `--out-dir` 指向独立目录（如 `..\release\acceptance-0.3.1`）生成验收源，
+`shower-rank-v0.2.0.zip`）。可用 `--out-dir` 指向独立目录（如 `..\release\your-test-dir`）生成验收源，
 不覆盖正式 `update/stable/`。
 
 ### 7.4 托管 `release/update/stable/`
@@ -681,10 +683,11 @@ print('extracted', sum(1 for _ in dst.rglob('*')))
 .venv\Scripts\python.exe scripts\update_smoke.py --release-dir ..\release --json
 .venv\Scripts\python.exe scripts\update_smoke.py --release-dir ..\release --keep-temp
 
-# 验收源（release/acceptance-0.3.1 同样含 full/lite 与 update/stable，可直接全量校验；
-# 若拿到的是早期只含 update/stable 的验收源，请改用 --allow-missing-packages --skip-updater）
-.venv\Scripts\python.exe scripts\update_smoke.py --release-dir ..\release\acceptance-0.3.1
+# 指定其他发布目录（例如按 7.3 节在临时版本副本构建出的验收源）
+.venv\Scripts\python.exe scripts\update_smoke.py --release-dir ..\release\your-test-dir
 ```
+
+> 历史说明：2026-12-23 的 v0.3.0 验收曾使用临时目录 `release/acceptance-0.3.1` 完成 0.3.0 → 0.3.1 端到端演练；该验收源属于临时 QA 产物，已从工作区清理，不随源码仓库或正式发布物提供。
 
 `update_smoke.py` 做什么：
 
@@ -704,32 +707,20 @@ print('extracted', sum(1 for _ in dst.rglob('*')))
 - 退出码：0 全通过；1 有失败；2 参数/前置错误。默认不改 `release/` 与源码树；`--keep-temp` 可保留现场。
   需要当前 Python 已安装 `cryptography`（`.venv` 已装）。
 
-### 12.3 手工端到端演练（0.3.0 → 0.3.1 验收源）
+### 12.3 手工端到端演练（用临时版本副本）
 
-`release/acceptance-0.3.1` 是 0.3.1 验收源，用于验证真实升级路径（0.3.0 → 0.3.1）与 0.3.1 全新安装。它由
-`VERSION=0.3.1` 的临时源码副本构建（见 7.3 版本一致性说明；app 内 `VERSION` 必须为 `0.3.1`，不能只改
-`--version` 参数），正式 `VERSION=0.3.0` 与 `release/update/stable` 不受影响。验收源同时包含：
-`update/stable/`（`app-0.3.1.zip`、`runtime-*.zip`、`manifest*`，供在线更新）与 `release/acceptance-0.3.1/`
-下的 `shower-rank-v0.3.1.zip` / `shower-rank-v0.3.1-lite.zip`（已带修复后的 `bootstrap/updater.py` 与
-`bootstrap/keys/release-1.pem`，与 0.3.0 相同 `release-1` 公钥；私钥仍只在仓库外）。
-> 注意：验收源的 update 源仅用于演练/QA，不要上传到生产更新通道；生产 `release/update/stable` 始终是 0.3.0。
+> 2026-12-23 验收时曾用临时目录 `release/acceptance-0.3.1` 演练 0.3.0 → 0.3.1；该 QA 临时目录**已清理**，不随仓库或正式发布物提供。下面给出可重建的方法，**不要在正式安装目录或正式 `release/` 上试验**。
 
-```powershell
-# 1) 校验验收源（含 full/lite 与 update/stable，可直接全量静态 + 端到端冒烟）
-.venv\Scripts\python.exe scripts\update_smoke.py --release-dir ..\release\acceptance-0.3.1
+1. 把当前源码复制到临时目录，在副本中提升 `VERSION` 与 `bootstrap/VERSION`（例如 0.3.1；app 内 `VERSION` 必须与 manifest 一致，不能只改构建参数）。
+2. 在副本中按 7.3 执行构建，用 `--out-dir` 指向独立的临时输出（如 `..\release\your-test-dir`），不要覆盖正式 `release/update/stable/`。
+3. 用 `scripts/update_smoke.py --release-dir <临时输出>` 做静态 + 端到端验证；或起本地只读更新源：
+   `scripts/update_server.py --dir <临时输出>\update --port 8766`。
+4. 解压旧版 `shower-rank-v0.3.0-lite.zip` 到另一个临时目录，写入 `data\config\update.json`：
+   `{"manifest_url": "http://127.0.0.1:8766/stable/manifest.json"}`，再用隔离的 `RANKWATCH_HOME` /
+   `PYTHONPATH` 调 `updater_cli.py`（check → stage → apply → rollback）或直接启动 `start.bat` 验证。
+5. 完整包同理（runtime id 相同 → 仅 app 更新；runtime id 变化 → 需用户确认或使用完整包）。演练完成停止本地服务并清理临时目录。
 
-# 2) 起服务托管验收源的 update 目录（--dir 指向含 stable/ 的那一层）
-#    → http://127.0.0.1:8766/stable/manifest.json 即 acceptance-0.3.1/update/stable/manifest.json
-.venv\Scripts\python.exe scripts\update_server.py --dir ..\release\acceptance-0.3.1\update --port 8766
-
-# 3) 准备客户端：解压 shower-rank-v0.3.0-lite.zip 到临时目录，写 data/config/update.json
-#    {"manifest_url": "http://127.0.0.1:8766/stable/manifest.json"}，然后用隔离的 RANKWATCH_HOME /
-#    PYTHONPATH 调 updater_cli 或直接启 launcher 验证：
-#       check → available 0.3.1 → stage → apply（0.3.0 → 0.3.1）→ rollback（回到 0.3.0）
-#    完整包安装同理（runtime id 相同 → app-only 更新）。
-```
-
-手工演练务必在临时目录进行，不要拿正式安装目录试验；完成后停止本地服务、删除临时目录。
+历史验收源仅用于 QA，不要上传到生产更新通道；生产 `release/update/stable` 始终对应当前发布版本。
 
 ---
 

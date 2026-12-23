@@ -1,6 +1,14 @@
 Shower Rank · 浴帘榜单研究台 使用说明
 ==================================================
 
+【这个工具是什么】
+- 监测亚马逊美国站 4 个榜单（浴帘套装、浴帘 各自的热销榜与新品榜，每榜 Top 100），
+  提供每周新品/回榜筛选、周度与名次变化、浴帘类型分析、竞品池跟踪。
+- 本地运行、面向个人用户：所有数据只保存在你自己电脑的 data/ 里，不会上传，
+  没有中心服务器；把安装包分享给别人时，每个人各自从空库开始积累数据。
+- 没有后台定时器：只有你点击「开始刷新」才会访问 Amazon；刷新期间旧数据仍可看。
+- 本文件随发布包分发；更完整的技术说明在 docs/ 下（见第六节末尾）。
+
 一、准备
 1. 把压缩包完整解压到一个本地文件夹，不要在压缩包预览窗口里直接运行。
 2. 完整包已内置便携 Python 3.12 运行时和全部依赖，无需另外安装 Python，
@@ -19,8 +27,9 @@ Shower Rank · 浴帘榜单研究台 使用说明
 4. 如果 8501 端口被占用，可先在命令行执行 set RANKWATCH_PORT=8502，
    再运行 start.bat；然后访问 http://127.0.0.1:8502。
 5. v0.3.0 起，start.bat 由启动器托管：如果之前已经下载好更新，启动时会
-   自动套用并做健康检查；新版本起不来会自动回滚到旧版本。若没有配置更新源
-   （config/update.json 里 manifest_url 为空），启动器不会联网检查更新。
+   自动套用并做健康检查；新版本起不来会自动回滚到旧版本。当前 v0.3.0
+   发布包默认没有配置更新源（manifest_url 为空），所以首次启动不会联网
+   检查更新；启用方法见第七节。
 
 三、第一次刷新（重要，请预留 15–25 分钟）
 1. 打开「首页 · 刷新」，点击「开始刷新（手动）」。
@@ -60,13 +69,17 @@ Shower Rank · 浴帘榜单研究台 使用说明
 - 完整包请勿删除 .runtime 文件夹。若是 lite/源码包且依赖安装失败：
   请确认能访问外网；也可以先设置环境变量 RANKWATCH_PIP_INDEX 为可用的
   PyPI 镜像地址，再运行 start.bat。
-- 更多说明见 README.md、docs/IMPLEMENTATION.md；
-  架构口径见 docs/amazon-shower-curtain-rank-monitor-architecture.md。
+- 更多说明见 README.md；当前系统架构与架构图见 docs/ARCHITECTURE.md；
+  在线更新协议与发布步骤见 docs/UPDATE.md；v0.2 设计底稿见
+  docs/amazon-shower-curtain-rank-monitor-architecture.md。
 
 七、在线更新（v0.3.0+，可选）
-1. 本工具默认不检查更新。只有发布者在 config/update.json 的 manifest_url
-   写入了更新源地址（或启动前设置了环境变量 RANKWATCH_UPDATE_URL）才会
-   联网检查；更新源未配置时页面会显示“未配置更新源”。
+1. 当前 v0.3.0 发布包默认未配置更新源：config/update.json 的 manifest_url
+   为空，因此开箱不会联网检查。启用需要发布者把 release/update/stable/
+   托管到 HTTPS 静态空间，并把 manifest.json 的地址写入使用者的
+   data/config/update.json（推荐；升级保留），或构建前写入 config/update.json；
+   临时演练也可设置环境变量 RANKWATCH_UPDATE_URL。更新源未配置时页面会显示
+   “未配置更新源”。
 2. 有更新时：打开「数据与设置 → 软件更新」，点「检查更新」→「下载更新」，
    下载完成且校验通过后，点「重启并更新」。
    重启按钮需要满足：页面由 start.bat 启动、且当前没有刷新任务在跑。
@@ -78,3 +91,10 @@ Shower Rank · 浴帘榜单研究台 使用说明
    新版完整压缩包即可。完整包仍然可以覆盖解压到新文件夹，data/ 可整体拷贝。
 5. 更新失败或新版本起不来时，启动器会自动回滚；如果对更新有任何疑问，
    可以先不更新，继续使用当前版本。发布/排障细节见 docs/UPDATE.md。
+
+八、更多文档
+- docs/ARCHITECTURE.md：当前 v0.3.0 系统架构、架构总览图、数据模型与在线更新设计。
+- docs/UPDATE.md：在线更新协议、发布/托管/回滚/排障细节。
+- docs/IMPLEMENTATION.md：v0.2 实现与真实网络验收记录（历史）。
+- docs/amazon-shower-curtain-rank-monitor-architecture.md：v0.2 设计底稿。
+- 如果拿到的发布包内没有 docs/ 目录，可向发布者索取，或到源码仓库查看最新版。
