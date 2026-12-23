@@ -80,7 +80,7 @@ shower-rank/
 └─ .update/                    # 仅本机运行期产生：状态、待安装包、回滚快照、日志
 ```
 
-### 3.2 发布输出（默认 `../release/`，即 `D:\deepseek-harness\default-workspace\release\`）
+### 3.2 发布输出（默认 `../release/`，即 `D:\work\release\`）
 
 ```
 release/
@@ -302,14 +302,14 @@ full/lite 包内预置；应用更新时也会按同样结构写入：
 ```
 
 默认：`--key-id release-1`，私钥写到 `<workspace>/release-keys/release-1.key`（即仓库父目录的
-`release-keys/`，本机为 `D:\deepseek-harness\default-workspace\release-keys\release-1.key`），公钥写到
+`release-keys/`，本机为 `D:\work\release-keys\release-1.key`），公钥写到
 `bootstrap/keys/release-1.pem`。也可显式指定：
 
 ```powershell
 .venv\Scripts\python.exe scripts\build_release.py init-key `
   --key-id release-1 `
-  --private-key D:\deepseek-harness\default-workspace\release-keys\release-1.key `
-  --public-key D:\deepseek-harness\default-workspace\shower-rank\bootstrap\keys\release-1.pem
+  --private-key D:\work\release-keys\release-1.key `
+  --public-key D:\work\shower-rank\bootstrap\keys\release-1.pem
 ```
 
 行为与安全约束：

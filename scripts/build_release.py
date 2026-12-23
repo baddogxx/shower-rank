@@ -210,7 +210,7 @@ def load_private_key(path: Path) -> Ed25519PrivateKey:
         raise BuildError(
             f"未找到签名私钥: {path}\n"
             "首次发布请先运行: python scripts/build_release.py init-key\n"
-            "（私钥必须保存在仓库外，默认 D:\\deepseek-harness\\default-workspace\\release-keys\\release-1.key）"
+            "（私钥必须保存在仓库外，默认 D:\\work\\release-keys\\release-1.key）"
         )
     try:
         key = serialization.load_pem_private_key(path.read_bytes(), password=None)
